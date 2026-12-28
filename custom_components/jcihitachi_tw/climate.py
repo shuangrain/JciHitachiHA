@@ -18,6 +18,11 @@ from . import API, COORDINATOR, DOMAIN, UPDATED_DATA, JciHitachiEntity
 
 _LOGGER = logging.getLogger(__name__)
 
+
+def _is_int(value):
+    """Return True if value is an int and not a bool."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
 FAN_SILENT = "silent"
 FAN_RAPID = "rapid"
 FAN_EXPRESS = "express"
@@ -96,29 +101,56 @@ class JciHitachiClimateEntity(JciHitachiEntity, ClimateEntity):
         self._supported_presets = self.calculate_supported_presets()
         self._prev_target = self._thing.support_code.min_temp
 
+    def _get_precise_temp_bounds(self):
+        """Return (min_temp_precise, max_temp_precise) if supported, else None."""
+        support_code = getattr(self._thing, "support_code", None)
+        support_status = getattr(support_code, "status", None)
+        if not isinstance(support_status, dict):
+            return None
+        min_precise = support_status.get("min_temp_precise")
+        max_precise = support_status.get("max_temp_precise")
+        if (
+            _is_int(min_precise)
+            and _is_int(max_precise)
+            and min_precise <= max_precise
+        ):
+            return (min_precise, max_precise)
+        return None
+
+    def _supports_precise_temp(self):
+        """Return True if the AC supports 0.5°C precise temperature control."""
+        return self._get_precise_temp_bounds() is not None
+
     @property
     def supported_features(self):
         """Return the list of supported features."""
         return self._supported_features
 
     @property
-    def temperature_unit(self):
+    def native_temperature_unit(self):
         """Return the unit of measurement."""
         return UnitOfTemperature.CELSIUS
 
     @property
-    def current_temperature(self):
+    def native_current_temperature(self):
         """Return the current temperature."""
         status = self.hass.data[DOMAIN][UPDATED_DATA][self._thing.name]
         if status:
+            precise = getattr(status, "IndoorTemperaturePrecise", None)
+            if _is_int(precise):
+                return precise / 2.0
             return status.indoor_temp
         return None
 
     @property
-    def target_temperature(self):
+    def native_target_temperature(self):
         """Return the target temperature."""
         status = self.hass.data[DOMAIN][UPDATED_DATA][self._thing.name]
         if status:
+            precise = getattr(status, "TemperatureSettingPrecise", None)
+            if _is_int(precise) and precise != 65535:
+                self._prev_target = precise / 2.0
+                return self._prev_target
             if status.target_temp == 65535:
                 if status.mode in ["fan", "auto"]:
                     _LOGGER.debug(f"no target temp defined in {status.mode} mode, returning previous target: {self._prev_target}")
@@ -135,7 +167,7 @@ class JciHitachiClimateEntity(JciHitachiEntity, ClimateEntity):
     @property
     def target_temperature_step(self):
         """Return the target temperature step."""
-        return 1.0
+        return 0.5 if self._supports_precise_temp() else 1.0
 
     @property
     def max_temp(self):
@@ -415,10 +447,24 @@ class JciHitachiClimateEntity(JciHitachiEntity, ClimateEntity):
             _LOGGER.error("Missing target temperature %s", kwargs)
             return
 
-        target_temp = int(target_temp)
-        _LOGGER.debug(f"Set {self.name} temperature to {target_temp}")
         # Limit the target temperature into acceptable range.
         target_temp = min(self.max_temp, target_temp)
         target_temp = max(self.min_temp, target_temp)
-        self.put_queue(status_name="target_temp", status_value=target_temp)
+
+        precise_bounds = self._get_precise_temp_bounds()
+        if precise_bounds is not None:
+            min_precise, max_precise = precise_bounds
+            precise_val = int(round(target_temp * 2))
+            precise_val = min(max_precise, max(min_precise, precise_val))
+            _LOGGER.debug(
+                f"Set {self.name} precise temperature to {precise_val / 2.0} ({precise_val})"
+            )
+            self.put_queue(
+                status_name="TemperatureSettingPrecise",
+                status_value=precise_val,
+            )
+        else:
+            target_temp = int(target_temp)
+            _LOGGER.debug(f"Set {self.name} temperature to {target_temp}")
+            self.put_queue(status_name="target_temp", status_value=target_temp)
         self.update()

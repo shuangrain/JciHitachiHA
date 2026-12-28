@@ -6,6 +6,6 @@
   "documentation": "https://github.com/qqaatw/JciHitachiHA",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/qqaatw/JciHitachiHA/issues",
-  "requirements": ["LibJciHitachi==1.7.2"],
-  "version": "1.9.5"
+  "requirements": ["https://github.com/shuangrain/LibJciHitachi/archive/refs/tags/v1.7.2-fork.1.tar.gz"],
+  "version": "1.9.5-fork.1"
 }
