@@ -54,14 +54,15 @@ def test_ac_with_indoor_humidity_creates_sensor(fake_types):
     assert ent.state_class == SensorStateClass.MEASUREMENT
     assert ent.unique_id == "AA:BB:CC:DD:EE:01_indoor_humidity_sensor"
 
-    # Zero is a valid int humidity value
-    hass.data[DOMAIN][UPDATED_DATA][thing.name] = fake_types.FakeStatus(
-        {"IndoorHumidity": 0}
-    )
-    assert ent.native_value == 0
+    # Zero and 100 are valid int humidity values
+    for valid in (0, 100):
+        hass.data[DOMAIN][UPDATED_DATA][thing.name] = fake_types.FakeStatus(
+            {"IndoorHumidity": valid}
+        )
+        assert ent.native_value == valid
 
-    # Unsupported / bool / None values return None
-    for invalid in ("unsupported", True, False, None):
+    # Unsupported / bool / None / out-of-range / sentinel values return None
+    for invalid in ("unsupported", True, False, None, -1, 101, 65535):
         hass.data[DOMAIN][UPDATED_DATA][thing.name] = fake_types.FakeStatus(
             {"IndoorHumidity": invalid}
         )
@@ -104,8 +105,27 @@ def test_legacy_ac_without_indoor_humidity_does_not_create_sensor(fake_types):
     assert len(entities) == 3
 
 
-@pytest.mark.parametrize("invalid_val", [True, False, "unsupported", None])
-def test_ac_with_non_int_indoor_humidity_does_not_create_sensor(
+@pytest.mark.parametrize("invalid_status_code_val", [None, "unsupported", 65535, -1, 101])
+def test_ac_falls_through_to_updated_data_when_status_code_humidity_invalid(
+    fake_types, invalid_status_code_val
+):
+    thing = fake_types.FakeThing(
+        name="Study AC",
+        thing_type="AC",
+        gateway_mac_address="AA:BB:CC:DD:EE:06",
+        status_code_data={"IndoorHumidity": invalid_status_code_val},
+    )
+    entities, _ = _setup_sensors(fake_types, thing, {"IndoorHumidity": 52})
+
+    humidity_entities = [
+        e for e in entities if e.device_class == SensorDeviceClass.HUMIDITY
+    ]
+    assert len(humidity_entities) == 1
+    assert humidity_entities[0].native_value == 52
+
+
+@pytest.mark.parametrize("invalid_val", [True, False, "unsupported", None, -1, 101, 65535])
+def test_ac_with_invalid_or_out_of_range_indoor_humidity_does_not_create_sensor(
     fake_types, invalid_val
 ):
     thing = fake_types.FakeThing(

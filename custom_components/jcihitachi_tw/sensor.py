@@ -17,16 +17,22 @@ def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _is_valid_humidity(value):
+    """Return True if value is a valid integer humidity percentage (0-100)."""
+    return _is_int(value) and 0 <= value <= 100
+
+
 def _has_ac_indoor_humidity(thing, updated_data):
-    """Return True if an AC reports a valid integer IndoorHumidity value."""
+    """Return True if an AC reports a valid integer IndoorHumidity value (0-100)."""
     status_code = getattr(thing, "status_code", None)
     status_dict = getattr(status_code, "status", None)
-    if isinstance(status_dict, dict) and "IndoorHumidity" in status_dict:
-        return _is_int(status_dict["IndoorHumidity"])
+    if isinstance(status_dict, dict):
+        if _is_valid_humidity(status_dict.get("IndoorHumidity")):
+            return True
     if isinstance(updated_data, dict):
         initial_status = updated_data.get(thing.name)
         if initial_status is not None:
-            return _is_int(getattr(initial_status, "IndoorHumidity", None))
+            return _is_valid_humidity(getattr(initial_status, "IndoorHumidity", None))
     return False
 
 ODOR_LEVEL_LOW = "Low"
@@ -130,7 +136,7 @@ class JciHitachiACIndoorHumiditySensorEntity(JciHitachiEntity, SensorEntity):
         status = self.hass.data[DOMAIN][UPDATED_DATA].get(self._thing.name, None)
         if status:
             humidity = getattr(status, "IndoorHumidity", None)
-            if _is_int(humidity):
+            if _is_valid_humidity(humidity):
                 return humidity
         return None
 

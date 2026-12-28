@@ -99,7 +99,11 @@ class JciHitachiClimateEntity(JciHitachiEntity, ClimateEntity):
         self._supported_fan_modes = [fan_mode for i, fan_mode in enumerate(SUPPORT_FAN) if 2 ** i & self._thing.support_code.FanSpeed != 0]
         self._supported_hvac = [SUPPORT_HVAC[0]] + [hvac for i, hvac in enumerate(SUPPORT_HVAC[1:]) if 2 ** i & self._thing.support_code.Mode != 0]
         self._supported_presets = self.calculate_supported_presets()
-        self._prev_target = self._thing.support_code.min_temp
+        precise_bounds = self._get_precise_temp_bounds()
+        if precise_bounds is not None:
+            self._prev_target = precise_bounds[0] / 2.0
+        else:
+            self._prev_target = self._thing.support_code.min_temp
 
     def _get_precise_temp_bounds(self):
         """Return (min_temp_precise, max_temp_precise) if supported, else None."""
@@ -137,7 +141,7 @@ class JciHitachiClimateEntity(JciHitachiEntity, ClimateEntity):
         status = self.hass.data[DOMAIN][UPDATED_DATA][self._thing.name]
         if status:
             precise = getattr(status, "IndoorTemperaturePrecise", None)
-            if _is_int(precise):
+            if _is_int(precise) and precise != 65535:
                 return precise / 2.0
             return status.indoor_temp
         return None
@@ -147,10 +151,22 @@ class JciHitachiClimateEntity(JciHitachiEntity, ClimateEntity):
         """Return the target temperature."""
         status = self.hass.data[DOMAIN][UPDATED_DATA][self._thing.name]
         if status:
-            precise = getattr(status, "TemperatureSettingPrecise", None)
-            if _is_int(precise) and precise != 65535:
-                self._prev_target = precise / 2.0
-                return self._prev_target
+            if self._supports_precise_temp():
+                precise = getattr(status, "TemperatureSettingPrecise", None)
+                if _is_int(precise):
+                    if precise == 65535:
+                        if status.mode in ["fan", "auto"]:
+                            _LOGGER.debug(
+                                f"no target temp defined in {status.mode} mode, returning previous target: {self._prev_target}"
+                            )
+                        elif status.energy_save == "enabled":
+                            _LOGGER.debug(
+                                f"no target temp defined in eco mode, returning previous target: {self._prev_target}"
+                            )
+                        return self._prev_target
+                    if precise > 0:
+                        self._prev_target = precise / 2.0
+                        return self._prev_target
             if status.target_temp == 65535:
                 if status.mode in ["fan", "auto"]:
                     _LOGGER.debug(f"no target temp defined in {status.mode} mode, returning previous target: {self._prev_target}")
@@ -172,12 +188,18 @@ class JciHitachiClimateEntity(JciHitachiEntity, ClimateEntity):
     @property
     def max_temp(self):
         """Return the maximum temperature."""
+        precise_bounds = self._get_precise_temp_bounds()
+        if precise_bounds is not None:
+            return precise_bounds[1] / 2.0
         status = self.hass.data[DOMAIN][UPDATED_DATA][self._thing.name]
         return status.max_temp
     
     @property
     def min_temp(self):
         """Return the minimum temperature."""
+        precise_bounds = self._get_precise_temp_bounds()
+        if precise_bounds is not None:
+            return precise_bounds[0] / 2.0
         status = self.hass.data[DOMAIN][UPDATED_DATA][self._thing.name]
         return status.min_temp
 

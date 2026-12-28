@@ -92,8 +92,10 @@ class TestPreciseCapableAC:
         )
         assert entity.native_current_temperature == 24.5
 
-    @pytest.mark.parametrize("bad_val", ["unsupported", True, False, None])
-    def test_native_current_temperature_fallback_on_non_int(self, fake_types, bad_val):
+    @pytest.mark.parametrize("bad_val", ["unsupported", True, False, None, 65535])
+    def test_native_current_temperature_fallback_on_invalid_or_sentinel(
+        self, fake_types, bad_val
+    ):
         entity, _, _ = _make_climate_entity(
             fake_types,
             support_overrides=self.PRECISE_SUPPORT,
@@ -137,6 +139,64 @@ class TestPreciseCapableAC:
             }
         )
         assert entity.native_target_temperature == 25.5
+
+    @pytest.mark.parametrize(
+        "mode,energy_save",
+        [
+            ("fan", "disabled"),
+            ("auto", "disabled"),
+            ("cool", "enabled"),
+            ("cool", "disabled"),
+        ],
+    )
+    def test_native_target_temperature_sentinel_does_not_clobber_prev_target_with_stale_target_temp(
+        self, fake_types, mode, energy_save
+    ):
+        entity, _, hass = _make_climate_entity(
+            fake_types,
+            support_overrides=self.PRECISE_SUPPORT,
+            status_overrides={"TemperatureSettingPrecise": 51, "target_temp": 25},
+        )
+        assert entity.native_target_temperature == 25.5
+        assert entity._prev_target == 25.5
+
+        # TemperatureSettingPrecise reports sentinel 65535 while legacy target_temp still holds stale 25
+        hass.data[DOMAIN][UPDATED_DATA]["Living Room AC"] = fake_types.FakeStatus(
+            {
+                "power": "on",
+                "mode": mode,
+                "energy_save": energy_save,
+                "TemperatureSettingPrecise": 65535,
+                "target_temp": 25,
+                "min_temp": 16,
+                "max_temp": 32,
+            }
+        )
+        assert entity.native_target_temperature == 25.5
+        assert entity._prev_target == 25.5
+
+    def test_native_target_temperature_ignores_zero_precise(self, fake_types):
+        entity, _, _ = _make_climate_entity(
+            fake_types,
+            support_overrides=self.PRECISE_SUPPORT,
+            status_overrides={"TemperatureSettingPrecise": 0, "target_temp": 25},
+        )
+        assert entity.native_target_temperature == 25
+
+    def test_precise_bounds_reflected_in_min_max_and_prev_target(self, fake_types):
+        entity, _, _ = _make_climate_entity(
+            fake_types,
+            support_overrides={
+                "min_temp": 16,
+                "max_temp": 32,
+                "min_temp_precise": 33,
+                "max_temp_precise": 63,
+            },
+            status_overrides={"min_temp": 16, "max_temp": 32},
+        )
+        assert entity.min_temp == 16.5
+        assert entity.max_temp == 31.5
+        assert entity._prev_target == 16.5
 
     def test_native_target_temperature_ignores_bool(self, fake_types):
         entity, _, _ = _make_climate_entity(
@@ -251,6 +311,23 @@ class TestLegacyAC:
             }
         )
         assert entity.native_target_temperature == 26
+
+    @pytest.mark.parametrize("precise_val", [51, 0])
+    def test_non_precise_ac_ignores_temperature_setting_precise(
+        self, fake_types, precise_val
+    ):
+        entity, _, _ = _make_climate_entity(
+            fake_types,
+            status_overrides={
+                "TemperatureSettingPrecise": precise_val,
+                "target_temp": 26,
+            },
+        )
+        assert entity._supports_precise_temp() is False
+        assert entity.native_target_temperature == 26
+        assert entity._prev_target == 26
+        assert entity.min_temp == 16
+        assert entity.max_temp == 32
 
     @pytest.mark.parametrize(
         "requested_temp,expected_value",
