@@ -140,9 +140,10 @@ class JciHitachiClimateEntity(JciHitachiEntity, ClimateEntity):
         """Return the current temperature."""
         status = self.hass.data[DOMAIN][UPDATED_DATA][self._thing.name]
         if status:
-            precise = getattr(status, "IndoorTemperaturePrecise", None)
-            if _is_int(precise) and precise != 65535:
-                return precise / 2.0
+            if self._supports_precise_temp():
+                precise = getattr(status, "IndoorTemperaturePrecise", None)
+                if _is_int(precise) and precise != 65535:
+                    return precise / 2.0
             return status.indoor_temp
         return None
 

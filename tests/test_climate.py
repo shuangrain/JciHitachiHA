@@ -329,6 +329,20 @@ class TestLegacyAC:
         assert entity.min_temp == 16
         assert entity.max_temp == 32
 
+    @pytest.mark.parametrize("precise_val", [49, 0])
+    def test_non_precise_ac_ignores_indoor_temperature_precise(
+        self, fake_types, precise_val
+    ):
+        entity, _, _ = _make_climate_entity(
+            fake_types,
+            status_overrides={
+                "IndoorTemperaturePrecise": precise_val,
+                "indoor_temp": 24,
+            },
+        )
+        assert entity._supports_precise_temp() is False
+        assert entity.native_current_temperature == 24
+
     @pytest.mark.parametrize(
         "requested_temp,expected_value",
         [
